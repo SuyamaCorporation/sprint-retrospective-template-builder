@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スプリント レトロスペクティブ テンプレートビルダー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .retro-item { animation: slideIn 0.2s ease; }
+  @keyframes slideIn { from{opacity:0;transform:translateX(-8px)} to{opacity:1;transform:translateX(0)} }
+  .drag-over { border-color: #818cf8; background: rgba(99,102,241,0.1); }
+  input[type="date"] { color-scheme: dark; }
+  .status-todo { background: #374151; color: #9ca3af; }
+  .status-wip { background: #1e3a5f; color: #93c5fd; }
+  .status-done { background: #064e3b; color: #6ee7b7; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-5xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-indigo-400 mb-1">🔄 スプリント レトロスペクティブ ビルダー</h1>
+  <p class="text-gray-400 text-sm mb-4">ふりかえりを構造化し、アクションアイテムを管理・Markdown出力</p>
+
+  <!-- Top Bar -->
+  <div class="bg-gray-800 rounded-xl p-4 mb-4 flex flex-wrap gap-3 items-center">
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">スプリント名</label>
+      <input id="sprintName" type="text" placeholder="Sprint #42" class="bg-gray-700 text-white rounded px-3 py-1.5 text-sm border border-gray-600 focus:outline-none focus:border-indigo-500 w-40" aria-label="スプリント名">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">日付</label>
+      <input id="sprintDate" type="date" class="bg-gray-700 text-white rounded px-3 py-1.5 text-sm border border-gray-600 focus:outline-none focus:border-indigo-500" aria-label="スプリント日付">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">フォーマット</label>
+      <div class="flex bg-gray-700 rounded-lg p-1">
+        <button id="format4L" class="px-3 py-1 text-xs font-medium rounded bg-indigo-600 text-white" aria-pressed="true">4L法</button>
+        <button id="formatSSC" class="px-3 py-1 text-xs font-medium text-gray-400 hover:text-white" aria-pressed="false">SSC法</button>
+      </div>
+    </div>
+
+    <div class="flex gap-2 ml-auto flex-wrap">
+      <button id="copyMdBtn" class="bg-gray-700 hover:bg-gray-600 text-sm px-3 py-1.5 rounded-lg flex items-center gap-1 transition" aria-label="Markdownをコピー">
+        📋 Markdown
+      </button>
+      <button id="saveJsonBtn" class="bg-gray-700 hover:bg-gray-600 text-sm px-3 py-1.5 rounded-lg transition" aria-label="JSON保存">💾 JSON保存</button>
+      <label class="bg-gray-700 hover:bg-gray-600 text-sm px-3 py-1.5 rounded-lg transition cursor-pointer" aria-label="JSONファイルを読み込む">
+        📂 JSON読込
+        <input type="file" accept=".json" id="loadJsonFile" class="hidden">
+      </label>
+    </div>
+  </div>
+
+  <!-- Team Members -->
+  <div class="bg-gray-800 rounded-xl p-3 mb-4">
+    <div class="flex justify-between items-center mb-2">
+      <h3 class="text-xs font-semibold text-indigo-300 uppercase tracking-wide">チームメンバー</h3>
+    </div>
+    <div class="flex flex-wrap gap-2 items-center" id="memberTags">
+      <input id="memberInput" type="text" placeholder="名前を入力してEnter" class="bg-gray-700 text-white text-xs rounded px-2 py-1 border border-gray-600 focus:outline-none focus:border-indigo-500 w-36" aria-label="メンバー名を追加">
+    </div>
+  </div>
+
+  <!-- Retro Columns -->
+  <div id="retroColumns" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 mb-4"></div>
+
+  <!-- Action Items -->
+  <div class="bg-gray-800 rounded-xl p-4 mb-4">
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-semibold text-indigo-300 text-sm">⚡ アクションアイテム</h3>
+      <button id="addActionBtn" class="bg-indigo-700 hover:bg-indigo-600 text-xs px-3 py-1 rounded-lg transition" aria-label="アクションアイテムを追加">+ 追加</button>
+    </div>
+    <div id="actionItems" class="space-y-2"></div>
+  </div>
+
+  <!-- Saved Sprints -->
+  <div class="bg-gray-800 rounded-xl p-4">
+    <div class="flex justify-between items-center mb-2">
+      <h3 class="font-semibold text-indigo-300 text-sm">📁 保存済みスプリント</h3>
+      <button id="clearSprints" class="text-xs text-gray-600 hover:text-red-400" aria-label="全削除">全削除</button>
+    </div>
+    <div id="savedSprints" class="flex flex-wrap gap-2"></div>
+  </div>
+</div>
+
+<script>
+const FORMATS = {
+  '4L': [
+    {key:'liked', label:'😊 Liked', desc:'良かったこと・続けたいこと', color:'green'},
+    {key:'learned', label:'💡 Learned', desc:'学んだこと・気づき', color:'blue'},
+    {key:'lacked', label:'😟 Lacked', desc:'不足していたこと', color:'red'},
+    {key:'longed', label:'🌟 Longed for', desc:'次回やりたいこと', color:'yellow'},
+  ],
+  'SSC': [
+    {key:'start', label:'🚀 Start', desc:'始めるべきこと', color:'green'},
+    {key:'stop', label:'🛑 Stop', desc:'やめるべきこと', color:'red'},
+    {key:'continue', label:'✅ Continue', desc:'続けるべきこと', color:'blue'},
+    {key:'kudos', label:'🌟 Kudos', desc:'感謝・称賛', color:'yellow'},
+  ],
+};
+
+const COL_COLORS = {
+  green: 'border-green-700/50 bg-green-900/10',
+  blue: 'border-blue-700/50 bg-blue-900/10',
+  red: 'border-red-700/50 bg-red-900/10',
+  yellow: 'border-yellow-700/50 bg-yellow-900/10',
+};
+const BADGE_COLORS = {
+  green: 'bg-green-900 text-green-300',
+  blue: 'bg-blue-900 text-blue-300',
+  red: 'bg-red-900 text-red-300',
+  yellow: 'bg-yellow-900 text-yellow-300',
+};
+
+let currentFormat = '4L';
+let retro = {}; // key -> string[]
+let actions = [];
+let members = [];
+let savedSprints = JSON.parse(localStorage.getItem('retroSprints') || '[]');
+
+function initRetro(format) {
+  FORMATS[format].forEach(col => {
+    if (!retro[col.key]) retro[col.key] = [];
+  });
+}
+
+function renderColumns() {
+  const cols = FORMATS[currentFormat];
+  document.getElementById('retroColumns').innerHTML = cols.map(col => `
+    <div class="rounded-xl p-3 border ${COL_COLORS[col.color]} flex flex-col" id="col-${col.key}">
+      <div class="flex justify-between items-start mb-2">
+        <div>
+          <div class="font-semibold text-sm">${col.label}</div>
+          <div class="text-xs text-gray-500">${col.desc}</div>
+        </div>
+        <span class="badge ${BADGE_COLORS[col.color]}">${(retro[col.key]||[]).length}</span>
+      </div>
+      <div class="space-y-1.5 flex-1 min-h-16" id="items-${col.key}">
+        ${(retro[col.key]||[]).map((item, i) => `
+          <div class="retro-item flex items-start gap-2 bg-gray-800/60 rounded-lg px-2.5 py-2">
+            <span class="text-gray-300 text-xs flex-1 break-words">${escHtml(item)}</span>
+            <button class="del-item text-gray-600 hover:text-red-400 text-xs shrink-0" data-key="${col.key}" data-idx="${i}" aria-label="削除">✕</button>
+          </div>
+        `).join('')}
+      </div>
+      <div class="mt-2 flex gap-1">
+        <input class="col-input flex-1 bg-gray-800 text-xs text-white rounded px-2 py-1.5 border border-gray-600 focus:outline-none focus:border-indigo-500"
+          placeholder="Enterで追加..." data-key="${col.key}" aria-label="${col.label}にアイテムを追加">
+      </div>
+    </div>
+  `).join('');
+
+  document.querySelectorAll('.col-input').forEach(inp => {
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && inp.value.trim()) {
+        const key = inp.dataset.key;
+        if (!retro[key]) retro[key] = [];
+        retro[key].push(inp.value.trim());
+        inp.value = '';
+        renderColumns();
+      }
+    });
+  });
+  document.querySelectorAll('.del-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      retro[btn.dataset.key].splice(parseInt(btn.dataset.idx), 1);
+      renderColumns();
+    });
+  });
+}
+
+function renderActions() {
+  const el = document.getElementById('actionItems');
+  if (!actions.length) { el.innerHTML = '<p class="text-xs text-gray-600">アクションアイテムなし</p>'; return; }
+  el.innerHTML = actions.map((a, i) => `
+    <div class="flex flex-wrap gap-2 items-center bg-gray-700/40 rounded-xl px-3 py-2.5">
+      <input class="action-title flex-1 min-w-32 bg-transparent text-sm text-white border-b border-gray-600 focus:outline-none focus:border-indigo-400"
+        value="${escHtml(a.title)}" data-idx="${i}" data-field="title" placeholder="アクション内容" aria-label="アクション内容">
+      <select class="action-assignee bg-gray-800 text-xs rounded px-2 py-1 border border-gray-600" data-idx="${i}" data-field="assignee" aria-label="担当者">
+        <option value="">担当者</option>
+        ${members.map(m => `<option value="${escHtml(m)}" ${a.assignee===m?'selected':''}>${escHtml(m)}</option>`).join('')}
+      </select>
+      <input type="date" class="action-due bg-gray-800 text-xs rounded px-2 py-1 border border-gray-600 text-gray-300" value="${a.due||''}" data-idx="${i}" data-field="due" aria-label="期日">
+      <select class="action-status text-xs rounded px-2 py-1 border border-gray-600 ${a.status==='done'?'status-done':a.status==='wip'?'status-wip':'status-todo'}" data-idx="${i}" data-field="status" aria-label="ステータス">
+        <option value="todo" ${a.status==='todo'?'selected':''}>Todo</option>
+        <option value="wip" ${a.status==='wip'?'selected':''}>進行中</option>
+        <option value="done" ${a.status==='done'?'selected':''}>完了</option>
+      </select>
+      <button class="del-action text-gray-600 hover:text-red-400 text-xs" data-idx="${i}" aria-label="削除">✕</button>
+    </div>
+  `).join('');
+
+  el.querySelectorAll('.action-title,.action-assignee,.action-due,.action-status').forEach(inp => {
+    inp.addEventListener('change', e => {
+      actions[parseInt(inp.dataset.idx)][inp.dataset.field] = inp.value;
+      renderActions();
+    });
+    if (inp.classList.contains('action-title')) {
+      inp.addEventListener('input', e => { actions[parseInt(inp.dataset.idx)][inp.dataset.field] = inp.value; });
+    }
+  });
+  el.querySelectorAll('.del-action').forEach(btn => {
+    btn.addEventListener('click', () => { actions.splice(parseInt(btn.dataset.idx),1); renderActions(); });
+  });
+}
+
+function renderMembers() {
+  const container = document.getElementById('memberTags');
+  const inp = document.getElementById('memberInput');
+  container.innerHTML = '';
+  members.forEach((m, i) => {
+    const tag = document.createElement('span');
+    tag.className = 'flex items-center gap-1 bg-indigo-900/50 text-indigo-200 text-xs rounded-full px-2.5 py-1 border border-indigo-700/50';
+    tag.innerHTML = `${escHtml(m)} <button class="text-indigo-500 hover:text-red-400" data-idx="${i}" aria-label="${m}を削除">✕</button>`;
+    tag.querySelector('button').addEventListener('click', () => { members.splice(i,1); renderMembers(); });
+    container.appendChild(tag);
+  });
+  container.appendChild(inp);
+}
+
+document.getElementById('memberInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.value.trim()) {
+    if (!members.includes(e.target.value.trim())) { members.push(e.target.value.trim()); renderMembers(); renderActions(); }
+    e.target.value = '';
+  }
+});
+
+document.getElementById('addActionBtn').addEventListener('click', () => {
+  actions.push({title:'',assignee:'',due:'',status:'todo'});
+  renderActions();
+});
+
+// Format switch
+document.getElementById('format4L').addEventListener('click', () => {
+  currentFormat = '4L';
+  document.getElementById('format4L').className = 'px-3 py-1 text-xs font-medium rounded bg-indigo-600 text-white';
+  document.getElementById('formatSSC').className = 'px-3 py-1 text-xs font-medium text-gray-400 hover:text-white';
+  initRetro('4L');
+  renderColumns();
+});
+document.getElementById('formatSSC').addEventListener('click', () => {
+  currentFormat = 'SSC';
+  document.getElementById('formatSSC').className = 'px-3 py-1 text-xs font-medium rounded bg-indigo-600 text-white';
+  document.getElementById('format4L').className = 'px-3 py-1 text-xs font-medium text-gray-400 hover:text-white';
+  initRetro('SSC');
+  renderColumns();
+});
+
+// Markdown export
+function buildMarkdown() {
+  const name = document.getElementById('sprintName').value || 'スプリント';
+  const date = document.getElementById('sprintDate').value || new Date().toISOString().split('T')[0];
+  const cols = FORMATS[currentFormat];
+  let md = `# ${name} レトロスペクティブ\n**日付**: ${date}  \n**フォーマット**: ${currentFormat}\n\n`;
+  if (members.length) md += `**参加者**: ${members.join('・')}\n\n`;
+  cols.forEach(col => {
+    md += `## ${col.label}\n`;
+    const items = retro[col.key] || [];
+    if (items.length) items.forEach(item => { md += `- ${item}\n`; });
+    else md += '*未記入*\n';
+    md += '\n';
+  });
+  if (actions.length) {
+    md += `## ⚡ アクションアイテム\n\n| アクション | 担当者 | 期日 | ステータス |\n|---|---|---|---|\n`;
+    actions.forEach(a => { md += `| ${a.title||'—'} | ${a.assignee||'—'} | ${a.due||'—'} | ${a.status==='done'?'✅完了':a.status==='wip'?'🔄進行中':'📋Todo'} |\n`; });
+  }
+  return md;
+}
+
+document.getElementById('copyMdBtn').addEventListener('click', () => {
+  navigator.clipboard.writeText(buildMarkdown()).then(() => {
+    const btn = document.getElementById('copyMdBtn');
+    btn.textContent = '✓ コピー完了';
+    setTimeout(() => { btn.textContent = '📋 Markdown'; }, 2000);
+  });
+});
+
+function buildSaveData() {
+  return {
+    sprintName: document.getElementById('sprintName').value,
+    date: document.getElementById('sprintDate').value,
+    format: currentFormat,
+    retro: JSON.parse(JSON.stringify(retro)),
+    actions: JSON.parse(JSON.stringify(actions)),
+    members: [...members],
+    savedAt: Date.now(),
+  };
+}
+
+function loadSaveData(data) {
+  document.getElementById('sprintName').value = data.sprintName || '';
+  document.getElementById('sprintDate').value = data.date || '';
+  currentFormat = data.format || '4L';
+  retro = data.retro || {};
+  actions = data.actions || [];
+  members = data.members || [];
+  initRetro(currentFormat);
+  renderColumns();
+  renderActions();
+  renderMembers();
+  document.getElementById('format4L').className = currentFormat==='4L' ? 'px-3 py-1 text-xs font-medium rounded bg-indigo-600 text-white' : 'px-3 py-1 text-xs font-medium text-gray-400 hover:text-white';
+  document.getElementById('formatSSC').className = currentFormat==='SSC' ? 'px-3 py-1 text-xs font-medium rounded bg-indigo-600 text-white' : 'px-3 py-1 text-xs font-medium text-gray-400 hover:text-white';
+}
+
+document.getElementById('saveJsonBtn').addEventListener('click', () => {
+  const data = buildSaveData();
+  savedSprints.unshift(data);
+  if (savedSprints.length > 20) savedSprints.pop();
+  localStorage.setItem('retroSprints', JSON.stringify(savedSprints));
+  renderSavedSprints();
+  // Download
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `retro-${data.sprintName||'sprint'}-${data.date||'now'}.json`;
+  a.click(); URL.revokeObjectURL(url);
+});
+
+document.getElementById('loadJsonFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = evt => {
+    try { loadSaveData(JSON.parse(evt.target.result)); }
+    catch { alert('JSONの読み込みに失敗しました'); }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+function renderSavedSprints() {
+  const el = document.getElementById('savedSprints');
+  if (!savedSprints.length) { el.innerHTML = '<p class="text-xs text-gray-600">保存済みデータなし</p>'; return; }
+  el.innerHTML = savedSprints.map((s, i) => `
+    <button class="load-sprint flex items-center gap-2 bg-gray-700/40 hover:bg-gray-700 rounded-lg px-3 py-2 text-xs transition" data-idx="${i}" aria-label="${s.sprintName}を読み込む">
+      <span class="text-indigo-300 font-medium">${s.sprintName||'名称未設定'}</span>
+      <span class="text-gray-500">${s.date||'—'}</span>
+      <span class="text-gray-600">[${s.format}]</span>
+    </button>
+  `).join('');
+  document.querySelectorAll('.load-sprint').forEach(btn => {
+    btn.addEventListener('click', () => { loadSaveData(savedSprints[parseInt(btn.dataset.idx)]); });
+  });
+}
+
+document.getElementById('clearSprints').addEventListener('click', () => {
+  if (confirm('保存済みスプリントを全て削除しますか？')) {
+    savedSprints = [];
+    localStorage.removeItem('retroSprints');
+    renderSavedSprints();
+  }
+});
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Set today's date
+document.getElementById('sprintDate').value = new Date().toISOString().split('T')[0];
+
+// Init
+initRetro(currentFormat);
+renderColumns();
+renderActions();
+renderMembers();
+renderSavedSprints();
+</script>
+</body>
+</html>
